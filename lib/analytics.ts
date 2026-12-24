@@ -61,36 +61,6 @@ const EMAIL_SHAPED = /[^\s"@%]{1,64}(@|%40)[^\s"@%]{1,255}\.[a-z]{2,}/i;
 const PAGE_LOCATION_KEY = "[Amplitude] Page Location";
 const LEGACY_ERROR_MESSAGE_KEY = '"error_message"';
 
-const unsentQueueHoldsOtherUser = (anonymousId: string) => {
-  try {
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i);
-      if (!key?.startsWith("AMP_unsent_")) continue;
-      try {
-        const raw = localStorage.getItem(key) ?? "[]";
-        if (
-          EMAIL_SHAPED.test(raw) ||
-          raw.includes(PAGE_LOCATION_KEY) ||
-          raw.includes(LEGACY_ERROR_MESSAGE_KEY)
-        )
-          return true;
-        const events: unknown = JSON.parse(raw);
-        if (!Array.isArray(events)) return true;
-        const foreign = events.some((event) => {
-          const userId = (event as { user_id?: unknown } | null)?.user_id;
-          return Boolean(userId) && userId !== anonymousId;
-        });
-        if (foreign) return true;
-      } catch {
-        return true;
-      }
-    }
-    return false;
-  } catch {
-    return false;
-  }
-};
-
 const decodeCookie = (value: string): { userId?: unknown; deviceId?: unknown } => {
   try {
     return JSON.parse(value);
@@ -100,6 +70,53 @@ const decodeCookie = (value: string): { userId?: unknown; deviceId?: unknown } =
 };
 
 const decodeCookieUserId = (value: string): unknown => decodeCookie(value).userId;
+
+const isOtherUser = (userId: unknown, anonymousId: string | undefined) =>
+  Boolean(userId) && userId !== anonymousId;
+
+const unsentQueueIsFlagged = (raw: string, anonymousId: string | undefined) => {
+  if (
+    EMAIL_SHAPED.test(raw) ||
+    raw.includes(PAGE_LOCATION_KEY) ||
+    raw.includes(LEGACY_ERROR_MESSAGE_KEY)
+  )
+    return true;
+  try {
+    const events: unknown = JSON.parse(raw);
+    if (!Array.isArray(events)) return true;
+    return events.some((event) =>
+      isOtherUser((event as { user_id?: unknown } | null)?.user_id, anonymousId),
+    );
+  } catch {
+    return true;
+  }
+};
+
+const storedStateIsFlagged = (raw: string, anonymousId: string | undefined) => {
+  try {
+    return isOtherUser(decodeCookieUserId(raw), anonymousId);
+  } catch {
+    return true;
+  }
+};
+
+const purgeFlaggedAmplitudeStorage = (anonymousId: string | undefined) => {
+  try {
+    const flagged: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key?.startsWith("AMP_")) continue;
+      const raw = localStorage.getItem(key) ?? "";
+      const isFlagged = key.startsWith("AMP_unsent_")
+        ? unsentQueueIsFlagged(raw, anonymousId)
+        : storedStateIsFlagged(raw, anonymousId);
+      if (isFlagged) flagged.push(key);
+    }
+    flagged.forEach((key) => localStorage.removeItem(key));
+  } catch {
+    return;
+  }
+};
 
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -123,8 +140,7 @@ const cookieHoldsOtherUser = (anonymousId: string | undefined) => {
   try {
     return readAmplitudeCookies().some(({ value }) => {
       try {
-        const userId = decodeCookieUserId(value);
-        return Boolean(userId) && userId !== anonymousId;
+        return isOtherUser(decodeCookieUserId(value), anonymousId);
       } catch {
         return true;
       }
@@ -152,7 +168,7 @@ const getAnonymousId = (): string | undefined => {
   }
   if (stored) {
     if (cookieHoldsOtherUser(stored)) purgeAmplitudeState();
-    else if (unsentQueueHoldsOtherUser(stored)) purgeAmplitudeStorage();
+    else purgeFlaggedAmplitudeStorage(stored);
     return stored;
   }
   if (stored === undefined) {
@@ -162,11 +178,13 @@ const getAnonymousId = (): string | undefined => {
   try {
     const id = createAnonymousId();
     localStorage.setItem(ANON_ID_KEY, id);
-    purgeAmplitudeState();
+    if (cookieHoldsOtherUser(id)) purgeAmplitudeStorage();
+    else purgeFlaggedAmplitudeStorage(id);
+    purgeAmplitudeCookies();
     return id;
   } catch {
-    purgeAmplitudeStorage();
-    if (cookieHoldsOtherUser(undefined)) purgeAmplitudeCookies();
+    if (cookieHoldsOtherUser(undefined)) purgeAmplitudeState();
+    else purgeFlaggedAmplitudeStorage(undefined);
     return undefined;
   }
 };

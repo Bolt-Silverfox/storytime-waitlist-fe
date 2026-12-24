@@ -21,9 +21,14 @@ class FakeIdentify {
   }
 }
 
+let storageAtInit = new Map<string, string>();
+
 mock.module("@amplitude/analytics-browser", {
   namedExports: {
-    init: record("init"),
+    init: (...args: unknown[]) => {
+      storageAtInit = new Map(store);
+      record("init")(...args);
+    },
     track: record("track"),
     identify: record("identify"),
     setUserId: record("setUserId"),
@@ -668,4 +673,60 @@ test("storage not writable: a cookie device id that is not a uuid is not reused"
   const [deviceId] = initDeviceIds();
   assert.notEqual(deviceId, "chosen-by-a-link");
   assert.match(String(deviceId), /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+});
+
+const anonymousQueue = JSON.stringify([
+  { event_type: "CTA Clicked", device_id: "d", event_properties: { cta_name: "Download" } },
+]);
+
+test("first run keeps an anonymous unsent queue so init can send it", () => {
+  store.set("AMP_unsent_key", anonymousQueue);
+  analytics.initializeAnalytics();
+  assert.equal(storageAtInit.get("AMP_unsent_key"), anonymousQueue);
+  assert.ok(storageAtInit.has("st_anon_id"));
+});
+
+test("first run purges only the flagged queues and keeps the anonymous one", () => {
+  store.set("AMP_unsent_anon", anonymousQueue);
+  store.set("AMP_unsent_email", JSON.stringify([{ event_type: "e", event_properties: { loc: "/c?e=bob@example.test" } }]));
+  store.set("AMP_unsent_user", JSON.stringify([{ event_type: "e", user_id: "someone-else" }]));
+  analytics.initializeAnalytics();
+  assert.deepEqual(
+    [...storageAtInit.keys()].filter((k) => k.startsWith("AMP_")),
+    ["AMP_unsent_anon"],
+  );
+});
+
+test("first run with an email cookie still clears every Amplitude key, anonymous queue included", () => {
+  jar.push({ name: "AMP_abc123", value: oldAmpValue, domain: ".storytimeapp.me" });
+  store.set("AMP_unsent_key", anonymousQueue);
+  analytics.initializeAnalytics();
+  assert.ok([...storageAtInit.keys()].every((k) => !k.startsWith("AMP_")));
+});
+
+test("storage not writable: an anonymous queue is kept for init and the cookie device id is reused", () => {
+  writeBroken = true;
+  jar.push({ name: "AMP_abc123", value: JSON.stringify({ deviceId: COOKIE_DEVICE }), domain: null });
+  store.set("AMP_unsent_key", anonymousQueue);
+  analytics.initializeAnalytics();
+  analytics.initializeAnalytics();
+  assert.equal(storageAtInit.get("AMP_unsent_key"), anonymousQueue);
+  assert.deepEqual(initDeviceIds(), [COOKIE_DEVICE, COOKIE_DEVICE]);
+});
+
+test("storage not writable: an email-shaped queue is purged and an anonymous one in another key kept", () => {
+  writeBroken = true;
+  store.set("AMP_unsent_anon", anonymousQueue);
+  store.set("AMP_unsent_email", JSON.stringify([{ event_type: "e", event_properties: { q: "bob%40example.test" } }]));
+  analytics.initializeAnalytics();
+  assert.deepEqual([...storageAtInit.keys()], ["AMP_unsent_anon"]);
+});
+
+test("returning browser: a flagged queue does not take an anonymous queue in another key with it", () => {
+  store.set("st_anon_id", ANON);
+  store.set("AMP_unsent_anon", anonymousQueue);
+  store.set("AMP_unsent_user", queueOf(OLD_EMAIL));
+  analytics.initializeAnalytics();
+  assert.equal(storageAtInit.get("AMP_unsent_anon"), anonymousQueue);
+  assert.equal(storageAtInit.has("AMP_unsent_user"), false);
 });
