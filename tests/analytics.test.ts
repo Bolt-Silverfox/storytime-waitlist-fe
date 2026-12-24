@@ -157,6 +157,15 @@ test("falls back to Amplitude's anonymous id when storage is unavailable", () =>
   assert.ok(userIds.every((id) => id === undefined));
 });
 
+test("init still gets a generated deviceId when storage is unavailable", () => {
+  storageBroken = true;
+  analytics.initializeAnalytics();
+  const init = calls.find((c) => c.fn === "init");
+  const options = init?.args[2] as { deviceId?: string };
+  assert.match(String(options.deviceId), /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  assert.equal(init?.args[1], undefined);
+});
+
 test("WaitListForm does not hand the email to analytics", () => {
   const form = readFileSync(
     new URL("../components/waitlist/WaitListForm.tsx", import.meta.url),
@@ -268,7 +277,7 @@ test("privacy notice states facts and does not claim compliance", () => {
   assert.match(text, /no longer send it/);
   assert.match(text, /from our code/);
   assert.doesNotMatch(text, /that has been stopped/);
-  assert.doesNotMatch(text, /phone/i);
+  assert.match(text, /phone number/i);
 });
 
 const ANON = "22222222-2222-4222-8222-222222222222";
@@ -399,6 +408,14 @@ test("Amplitude is initialised with url enrichment and attribution off and no re
     attribution: false,
   });
   assert.equal(options.fetchRemoteConfig, false);
+});
+
+test("init passes the anonymous id as deviceId so a deviceId URL parameter cannot set it", () => {
+  analytics.initializeAnalytics();
+  const init = calls.find((c) => c.fn === "init");
+  const options = init?.args[2] as { deviceId?: string };
+  assert.ok(init?.args[1]);
+  assert.equal(options.deviceId, init?.args[1]);
 });
 
 test("with a query in location, init config disables url enrichment and our events carry no query", () => {
@@ -585,4 +602,19 @@ test("an anonymous queue with a non email-shaped @ is kept over three loads with
   assert.equal(store.get("AMP_unsent_key"), queue);
   const ids = calls.filter((c) => c.fn === "init").map((c) => c.args[1]);
   assert.deepEqual(ids, [ANON, ANON, ANON]);
+});
+
+test("a legacy queue holding a raw signup error message is purged before init", () => {
+  store.set("st_anon_id", ANON);
+  store.set(
+    "AMP_unsent_key",
+    JSON.stringify([
+      {
+        event_type: "Waitlist Signup Error",
+        event_properties: { error_message: `${SENTINEL_NAME} 08012345678 failed` },
+      },
+    ]),
+  );
+  analytics.initializeAnalytics();
+  assert.equal(store.has("AMP_unsent_key"), false);
 });
