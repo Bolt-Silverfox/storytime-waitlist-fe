@@ -1,3 +1,5 @@
+import { cookieScopes, scopeAttributes } from "./cookie-scopes.ts";
+
 export type ConsentChoice = "granted" | "denied";
 
 const COOKIE_NAME = "st_consent";
@@ -8,22 +10,33 @@ export const CONSENT_CHANNEL = "st_consent_signal";
 
 let fallbackChoice: ConsentChoice | null = null;
 
-const readCookie = (name: string): string | null => {
+const readCookies = (name: string): string[] => {
   try {
-    for (const part of document.cookie.split(";")) {
-      const eq = part.indexOf("=");
-      if (part.slice(0, eq).trim() === name) return part.slice(eq + 1).trim();
-    }
+    return document.cookie
+      .split(";")
+      .map((part) => {
+        const eq = part.indexOf("=");
+        return { key: part.slice(0, eq).trim(), value: part.slice(eq + 1).trim() };
+      })
+      .filter(({ key }) => key === name)
+      .map(({ value }) => value);
   } catch {
-    return null;
+    return [];
   }
+};
+
+const storedChoice = (): ConsentChoice | null => {
+  const values = readCookies(COOKIE_NAME);
+  if (values.includes("denied")) return "denied";
+  if (values.includes("granted")) return "granted";
   return null;
 };
 
 export const getConsent = (): ConsentChoice | null => {
   if (typeof document === "undefined") return null;
-  const value = readCookie(COOKIE_NAME);
-  return value === "granted" || value === "denied" ? value : fallbackChoice;
+  const stored = storedChoice();
+  if (stored === "denied" || fallbackChoice === "denied") return "denied";
+  return stored ?? fallbackChoice;
 };
 
 const announceToOtherTabs = (choice: ConsentChoice) => {
@@ -43,8 +56,11 @@ const announceToOtherTabs = (choice: ConsentChoice) => {
 export const setConsent = (choice: ConsentChoice) => {
   const secure = location.protocol === "https:" ? "; Secure" : "";
   try {
+    for (const scope of cookieScopes()) {
+      document.cookie = `${COOKIE_NAME}=; Max-Age=0; ${scopeAttributes(scope)}`;
+    }
     document.cookie = `${COOKIE_NAME}=${choice}; Max-Age=${MAX_AGE_SECONDS}; Path=/; SameSite=Lax${secure}`;
-    fallbackChoice = readCookie(COOKIE_NAME) === choice ? null : choice;
+    fallbackChoice = storedChoice() === choice ? null : choice;
   } catch {
     fallbackChoice = choice;
   }

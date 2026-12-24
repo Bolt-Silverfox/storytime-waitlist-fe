@@ -1,6 +1,7 @@
 import { disableAnalytics, isAnalyticsStarted } from "./analytics.ts";
 import { getConsent } from "./consent.ts";
 import { reloadPage } from "./navigation.ts";
+import { expireCookieEverywhere } from "./cookie-scopes.ts";
 
 const META_PIXEL_SCRIPT = "https://connect.facebook.net/en_US/fbevents.js";
 const CONTENTSQUARE_SCRIPT = "https://t.contentsquare.net/uxa/3c5a706e6e6fd.js";
@@ -51,28 +52,13 @@ export const loadContentsquare = () => {
   document.head.appendChild(script);
 };
 
-const cookieDomains = (): (string | undefined)[] => {
-  const labels = location.hostname.split(".");
-  const domains: (string | undefined)[] = [undefined];
-  for (let i = 0; i < labels.length - 1; i++) {
-    const suffix = labels.slice(i).join(".");
-    domains.push(suffix, `.${suffix}`);
-  }
-  return domains;
-};
-
 const purgeTrackerCookies = () => {
   try {
     const names = document.cookie
       .split(";")
       .map((part) => part.split("=")[0].trim())
       .filter((name) => TRACKER_COOKIE.test(name));
-    for (const name of names) {
-      for (const domain of cookieDomains()) {
-        const scope = domain ? `; domain=${domain}` : "";
-        document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/${scope}`;
-      }
-    }
+    for (const name of names) expireCookieEverywhere(name);
   } catch {
     return;
   }

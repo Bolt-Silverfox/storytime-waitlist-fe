@@ -267,7 +267,7 @@ test("an unrecognised stored value counts as no choice", () => {
 
 test("the choice is a first-party cookie that expires in about six months and can be changed", () => {
   consent.setConsent("granted");
-  const written = cookieWrites.find((w) => w.startsWith("st_consent="))!;
+  const written = cookieWrites.find((w) => /^st_consent=(granted|denied)/.test(w))!;
   assert.match(written, /st_consent=granted/);
   assert.match(written, /path=\//i);
   assert.match(written, /samesite=lax/i);
@@ -953,4 +953,85 @@ test("without BroadcastChannel a choice is announced through a storage signal th
     win.dispatchEvent(new win.StorageEvent("storage", { key: consent.CONSENT_CHANNEL, newValue: "denied" })),
   );
   assert.ok(events.includes("reload"));
+});
+
+const rawCookie = (cookie: string) => nativeCookie.set!.call(win.document, cookie);
+const consentValues = () =>
+  nativeCookie
+    .get!.call(win.document)
+    .split(";")
+    .map((p: string) => p.trim())
+    .filter((p: string) => p.startsWith("st_consent="))
+    .map((p: string) => p.slice("st_consent=".length));
+const atPath = async (pathname: string, run: () => Promise<void> | void) => {
+  dom.reconfigure({ url: `https://waitlist.storytimeapp.me${pathname}` });
+  try {
+    await run();
+  } finally {
+    for (const p of ["/resources", "/resources/", "/resources/abc"]) {
+      for (const name of cookieNames()) rawCookie(`${name}=; Max-Age=0; path=${p}`);
+    }
+    dom.reconfigure({ url: "https://waitlist.storytimeapp.me/" });
+  }
+};
+
+test("a granted and a denied st_consent cookie together read as denied", () => {
+  rawCookie("st_consent=granted; path=/; domain=.storytimeapp.me");
+  rawCookie("st_consent=denied; path=/");
+  assert.equal(consent.getConsent(), "denied");
+});
+
+test("Reject removes a stale grant on a parent domain, so denied is all that is left", () => {
+  rawCookie("st_consent=granted; path=/; domain=.storytimeapp.me");
+  consent.setConsent("denied");
+  assert.equal(consent.getConsent(), "denied");
+  assert.deepEqual(consentValues(), ["denied"]);
+});
+
+test("Reject removes a stale grant scoped to the current path", async () => {
+  await atPath("/resources/abc", () => {
+    rawCookie("st_consent=granted; path=/resources");
+    consent.setConsent("denied");
+    assert.equal(consent.getConsent(), "denied");
+    assert.deepEqual(consentValues(), ["denied"]);
+  });
+});
+
+test("a Reject that cannot be written still beats a stale grant on this page", () => {
+  rawCookie("st_consent=granted; path=/");
+  cookiesThrow = true;
+  consent.setConsent("denied");
+  cookiesThrow = false;
+  assert.equal(consent.getConsent(), "denied");
+});
+
+test("a lone grant still reads granted, and Accept replaces a stale denial elsewhere", () => {
+  plantConsent("granted");
+  assert.equal(consent.getConsent(), "granted");
+  clearCookies();
+  rawCookie("st_consent=denied; path=/; domain=storytimeapp.me");
+  consent.setConsent("granted");
+  assert.equal(consent.getConsent(), "granted");
+  assert.deepEqual(consentValues(), ["granted"]);
+});
+
+test("a stale grant elsewhere does not start trackers after Reject in the banner", async () => {
+  rawCookie("st_consent=granted; path=/; domain=.storytimeapp.me");
+  plantConsent("granted");
+  await mount(createElement(App));
+  await act(async () => consent.openConsentPreferences());
+  events.length = 0;
+  await click(button("Reject"));
+  assert.equal(consent.getConsent(), "denied");
+  assert.ok(events.includes("reload"));
+});
+
+test("withdrawing clears tracker cookies scoped to the current path", async () => {
+  await atPath("/resources/abc", () => {
+    rawCookie("_fbp=1; path=/resources");
+    rawCookie("_cs_id=1; path=/resources/abc; domain=.storytimeapp.me");
+    consent.setConsent("denied");
+    trackers.enforceDenied();
+    assert.deepEqual(cookieNames().sort(), ["st_consent"]);
+  });
 });
