@@ -632,3 +632,54 @@ test("a legacy queue holding a raw signup error message is purged before init", 
   analytics.initializeAnalytics();
   assert.equal(store.has("AMP_unsent_key"), false);
 });
+
+test("the email check stays fast on a long queued path without an @ and still finds a long email", () => {
+  store.set("st_anon_id", ANON);
+  const queue = JSON.stringify([
+    { event_type: "Page Viewed", event_properties: { page_path: `/${"a".repeat(50_000)}` } },
+  ]);
+  store.set("AMP_unsent_key", queue);
+  const start = performance.now();
+  analytics.initializeAnalytics();
+  const elapsed = performance.now() - start;
+  assert.ok(elapsed < 300, `took ${Math.round(elapsed)} ms`);
+  assert.equal(store.get("AMP_unsent_key"), queue);
+
+  store.set(
+    "AMP_unsent_key",
+    JSON.stringify([{ event_type: "e", event_properties: { loc: `/c?e=${"a".repeat(500)}@example.test` } }]),
+  );
+  analytics.initializeAnalytics();
+  assert.equal(store.has("AMP_unsent_key"), false);
+});
+
+const COOKIE_DEVICE = "0b7c1b3e-5d2a-4f6e-9a1b-2c3d4e5f6a7b";
+const initDeviceIds = () =>
+  calls
+    .filter((c) => c.fn === "init")
+    .map((c) => (c.args[2] as { deviceId?: string }).deviceId);
+
+test("storage not writable: the anonymous cookie's device id is reused on every load", () => {
+  writeBroken = true;
+  jar.push({ name: "AMP_abc123", value: JSON.stringify({ deviceId: COOKIE_DEVICE }), domain: null });
+  analytics.initializeAnalytics();
+  analytics.initializeAnalytics();
+  assert.deepEqual(initDeviceIds(), [COOKIE_DEVICE, COOKIE_DEVICE]);
+});
+
+test("storage blocked: a base64 anonymous cookie's device id is reused", () => {
+  storageBroken = true;
+  const value = btoa(encodeURIComponent(JSON.stringify({ deviceId: COOKIE_DEVICE })));
+  jar.push({ name: "AMP_abc123", value, domain: null });
+  analytics.initializeAnalytics();
+  assert.deepEqual(initDeviceIds(), [COOKIE_DEVICE]);
+});
+
+test("storage not writable: a cookie device id that is not a uuid is not reused", () => {
+  writeBroken = true;
+  jar.push({ name: "AMP_abc123", value: JSON.stringify({ deviceId: "chosen-by-a-link" }), domain: null });
+  analytics.initializeAnalytics();
+  const [deviceId] = initDeviceIds();
+  assert.notEqual(deviceId, "chosen-by-a-link");
+  assert.match(String(deviceId), /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+});

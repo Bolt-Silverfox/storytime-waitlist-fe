@@ -56,7 +56,7 @@ const purgeAmplitudeState = () => {
   purgeAmplitudeStorage();
 };
 
-const EMAIL_SHAPED = /[^\s"@%]+(@|%40)[^\s"@%]+\.[a-z]{2,}/i;
+const EMAIL_SHAPED = /[^\s"@%]{1,64}(@|%40)[^\s"@%]{1,255}\.[a-z]{2,}/i;
 const PAGE_LOCATION_KEY = "[Amplitude] Page Location";
 const LEGACY_ERROR_MESSAGE_KEY = '"error_message"';
 
@@ -90,12 +90,32 @@ const unsentQueueHoldsOtherUser = (anonymousId: string) => {
   }
 };
 
-const decodeCookieUserId = (value: string): unknown => {
+const decodeCookie = (value: string): { userId?: unknown; deviceId?: unknown } => {
   try {
-    return JSON.parse(value).userId;
+    return JSON.parse(value);
   } catch {
-    return JSON.parse(decodeURIComponent(atob(value))).userId;
+    return JSON.parse(decodeURIComponent(atob(value)));
   }
+};
+
+const decodeCookieUserId = (value: string): unknown => decodeCookie(value).userId;
+
+const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+const anonymousCookieDeviceId = (): string | undefined => {
+  try {
+    for (const { value } of readAmplitudeCookies()) {
+      try {
+        const { userId, deviceId } = decodeCookie(value);
+        if (!userId && typeof deviceId === "string" && UUID_V4.test(deviceId)) return deviceId;
+      } catch {
+        continue;
+      }
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
 };
 
 const cookieHoldsOtherUser = (anonymousId: string | undefined) => {
@@ -161,7 +181,7 @@ export const initializeAnalytics = () => {
   try {
     const anonymousId = getAnonymousId();
     amplitude.init(apiKey, anonymousId, {
-      deviceId: anonymousId ?? createAnonymousId(),
+      deviceId: anonymousId ?? anonymousCookieDeviceId() ?? createAnonymousId(),
       autocapture: {
         sessions: true,
         pageViews: false,
