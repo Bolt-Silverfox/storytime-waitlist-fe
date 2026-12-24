@@ -74,6 +74,10 @@ COPY . .
 #                                NODE_ENV ("production" here).
 #   NEXT_PUBLIC_META_PIXEL_ID    components/MetaPixel.tsx:7
 #                                -- unset means the pixel simply does not load.
+#   NEXT_PUBLIC_SITE_URL         lib/site.ts -- unset or empty means the
+#                                committed production origin.
+#   NEXT_PUBLIC_NOINDEX          lib/site.ts -- only "true" closes the site
+#                                to indexing.
 
 # Declared as ARG with NO matching `ENV FOO=${FOO}` line, deliberately.
 # Docker already exposes a build arg to every RUN in the stage as an ordinary
@@ -95,6 +99,8 @@ ARG NEXT_PUBLIC_SERVER_URL
 ARG NEXT_PUBLIC_SENTRY_DSN
 ARG NEXT_PUBLIC_SENTRY_ENVIRONMENT
 ARG NEXT_PUBLIC_META_PIXEL_ID
+ARG NEXT_PUBLIC_SITE_URL
+ARG NEXT_PUBLIC_NOINDEX
 ENV NEXT_TELEMETRY_DISABLED=1 \
     NODE_ENV=production
 

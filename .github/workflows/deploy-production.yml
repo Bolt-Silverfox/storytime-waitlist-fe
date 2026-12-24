@@ -165,8 +165,6 @@ jobs:
 
       - name: Setup pnpm
         uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271
-        with:
-          version: 9
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
@@ -222,6 +220,8 @@ jobs:
         NEXT_PUBLIC_SENTRY_DSN=${{ vars.NEXT_PUBLIC_SENTRY_DSN }}
         NEXT_PUBLIC_SENTRY_ENVIRONMENT=${{ vars.NEXT_PUBLIC_SENTRY_ENVIRONMENT }}
         NEXT_PUBLIC_META_PIXEL_ID=${{ vars.NEXT_PUBLIC_META_PIXEL_ID }}
+        NEXT_PUBLIC_SITE_URL=${{ vars.NEXT_PUBLIC_SITE_URL }}
+        NEXT_PUBLIC_NOINDEX=${{ vars.NEXT_PUBLIC_NOINDEX }}
 
 # NEXT_PUBLIC_* ARE BUILD-TIME, AND THIS PIPELINE CANNOT SUPPLY THEM. Next.js
 # inlines NEXT_PUBLIC_* into the client bundle when the image is BUILT, so they
