@@ -7,6 +7,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { JSDOM } from "jsdom";
 
+void globalThis.MessageEvent;
+
 const dom = new JSDOM(
   '<!doctype html><html><body><main id="main-content" tabindex="-1"></main></body></html>',
   { url: "https://waitlist.storytimeapp.me/", pretendToBeVisual: true },
@@ -856,4 +858,99 @@ document.title=JSON.stringify(r);</script>`,
       result.false.color === "rgba(0, 0, 0, 0)",
     JSON.stringify(result.false),
   );
+});
+
+const otherTab = () => new BroadcastChannel(consent.CONSENT_CHANNEL);
+const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 30)));
+const withdrawalSignals = () =>
+  events.filter((e) => e === "reload" || e === "cookie-purge" || e === "amplitude-optout");
+
+test("a granted cookie that expires while the page is open withdraws the running trackers on the next consent read", async () => {
+  plantConsent("granted");
+  await mount(createElement(App));
+  assert.ok(analytics.isAnalyticsStarted());
+  plantCookie("_cs_id");
+  events.length = 0;
+  nativeCookie.set!.call(win.document, "st_consent=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/");
+  await act(async () => win.dispatchEvent(new win.Event("focus")));
+  assert.ok(dialog());
+  assert.ok(events.includes("amplitude-optout"));
+  assert.ok(events.includes("cookie-purge"));
+  assert.ok(events.indexOf("reload") > events.indexOf("cookie-purge"));
+});
+
+test("a first visit with no choice and nothing running withdraws nothing and does not reload", async () => {
+  plantCookie("_cs_id");
+  await mount(createElement(App));
+  await act(async () => win.dispatchEvent(new win.Event("focus")));
+  assert.ok(dialog());
+  assert.deepEqual(withdrawalSignals(), []);
+});
+
+test("a rejection in another tab withdraws this tab's trackers without a focus or visibility event", async () => {
+  plantConsent("granted");
+  await mount(createElement(App));
+  events.length = 0;
+  const tab = otherTab();
+  try {
+    nativeCookie.set!.call(win.document, "st_consent=denied; path=/");
+    tab.postMessage("denied");
+    await settle();
+  } finally {
+    tab.close();
+  }
+  assert.ok(events.includes("amplitude-optout"));
+  assert.ok(events.includes("reload"));
+});
+
+test("an accept in another tab starts this tab's trackers once, read from this tab's own cookie", async () => {
+  await mount(createElement(App));
+  const tab = otherTab();
+  try {
+    tab.postMessage("granted");
+    await settle();
+    assert.equal(amplitudeCalls.filter((c) => c.fn === "init").length, 0);
+    assert.deepEqual(scripts(), []);
+    plantConsent("granted");
+    tab.postMessage("granted");
+    await settle();
+  } finally {
+    tab.close();
+  }
+  assert.equal(isOpen(), false);
+  assert.equal(amplitudeCalls.filter((c) => c.fn === "init").length, 1);
+  assert.deepEqual(scripts().sort(), [CS_SRC, FBQ_SRC].sort());
+});
+
+test("a choice made here is announced to other tabs", async () => {
+  const tab = otherTab();
+  const received: unknown[] = [];
+  tab.onmessage = (event) => received.push(event.data);
+  try {
+    consent.setConsent("denied");
+    consent.setConsent("granted");
+    await settle();
+  } finally {
+    tab.close();
+  }
+  assert.deepEqual(received, ["denied", "granted"]);
+});
+
+test("without BroadcastChannel a choice is announced through a storage signal that other tabs act on", async () => {
+  const original = globalThis.BroadcastChannel;
+  plantConsent("granted");
+  await mount(createElement(App));
+  events.length = 0;
+  try {
+    Object.defineProperty(globalThis, "BroadcastChannel", { configurable: true, writable: true, value: undefined });
+    consent.setConsent("granted");
+    assert.ok(win.localStorage.getItem(consent.CONSENT_CHANNEL));
+  } finally {
+    Object.defineProperty(globalThis, "BroadcastChannel", { configurable: true, writable: true, value: original });
+  }
+  nativeCookie.set!.call(win.document, "st_consent=denied; path=/");
+  await act(async () =>
+    win.dispatchEvent(new win.StorageEvent("storage", { key: consent.CONSENT_CHANNEL, newValue: "denied" })),
+  );
+  assert.ok(events.includes("reload"));
 });

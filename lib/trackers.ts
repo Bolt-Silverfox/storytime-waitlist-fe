@@ -117,6 +117,10 @@ const trackersLoaded = () =>
   Boolean(document.getElementById(CONTENTSQUARE_SCRIPT_ID)) ||
   isAnalyticsStarted();
 
+export const withdrawIfRunning = () => {
+  if (trackersLoaded()) enforceDenied();
+};
+
 export const enforceDenied = () => {
   const wasRunning = trackersLoaded();
   withdrawTrackers();

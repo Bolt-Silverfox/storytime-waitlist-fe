@@ -6,7 +6,7 @@ import { usePathname } from "next/navigation";
 import { useConsent } from "./useConsent";
 import { startAnalyticsOnce, trackPageView } from "../../lib/analytics";
 import { setConsent, subscribeConsentPreferences } from "../../lib/consent";
-import { enforceDenied } from "../../lib/trackers";
+import { enforceDenied, withdrawIfRunning } from "../../lib/trackers";
 
 const choiceButtonClass =
   "bg-dark min-w-32 cursor-pointer rounded-full px-6 py-2 font-abezee md:py-3 text-base text-white transition-opacity hover:opacity-85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7a07ec]";
@@ -24,6 +24,7 @@ export default function ConsentBanner() {
     const before = previousConsent.current;
     previousConsent.current = consent;
     if (consent === "denied") enforceDenied();
+    if (consent === "unset") withdrawIfRunning();
     if (consent !== "granted") return;
     startAnalyticsOnce();
     if (before === "unset" || before === "denied") {
