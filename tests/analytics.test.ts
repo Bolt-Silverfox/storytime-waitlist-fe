@@ -39,7 +39,6 @@ mock.module("@amplitude/analytics-browser", {
 
 type Cookie = { name: string; value: string; domain: string | null };
 let jar: Cookie[] = [];
-let cookieBroken = false;
 let cookieReadsBeforeBreak = Infinity;
 const normalizeDomain = (d: string | null) => (d ? d.replace(/^\./, "") : null);
 
@@ -51,7 +50,7 @@ Object.defineProperty(globalThis, "document", {
   configurable: true,
   value: {
     get cookie() {
-      if (cookieBroken || cookieReadsBeforeBreak-- <= 0)
+      if (cookieReadsBeforeBreak-- <= 0)
         throw new Error("cookies denied");
       return jar.map((c) => `${c.name}=${c.value}`).join("; ");
     },
@@ -108,7 +107,6 @@ beforeEach(() => {
   calls.length = 0;
   store.clear();
   jar = [{ name: "st_consent", value: "granted", domain: null }];
-  cookieBroken = false;
   cookieReadsBeforeBreak = Infinity;
   storageBroken = false;
   writeBroken = false;

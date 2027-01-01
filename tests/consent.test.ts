@@ -616,7 +616,7 @@ test("Meta Pixel and Contentsquare render nothing and load nothing without conse
 const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
 
 test("the layout and Meta Pixel component carry no hard-coded tracker URLs or noscript beacon", () => {
-  assert.doesNotMatch(read("app/layout.tsx"), /contentsquare\.net/i);
+  assert.equal(read("app/layout.tsx").toLowerCase().split("contentsquare.net").length, 1);
   assert.doesNotMatch(read("components/MetaPixel.tsx"), /noscript|facebook\.com\/tr|connect\.facebook\.net/);
 });
 
